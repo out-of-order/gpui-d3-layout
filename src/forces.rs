@@ -12,31 +12,33 @@ pub trait Force {
 }
 
 // ----- Link Force ------
+// Springs between linked nodes, equivalent to d3-force's `forceLink`. The
+// rest length keeps `gap` between the two node borders so links never pull
+// nodes into each other's collision radius.
 pub struct LinkForce {
-    pub x_rest: f32,
-    pub spring_constant: f32,
-    strengths: HashMap<Uuid, f32>,
+    pub gap: f32,
+    // Number of links attached to each node, counted once on the first
+    // application.
+    degrees: HashMap<Uuid, usize>,
 }
 
 impl LinkForce {
-    fn init_strengths(&mut self, nodes: &mut Graph) {
-        let mut degree_map: HashMap<Uuid, f32> = HashMap::new();
-        for (source, targets) in &nodes.adjacency_list {
-            *degree_map.entry(*source).or_insert(0.0) += targets.len() as f32;
-            for target in targets {
-                *degree_map.entry(*target).or_insert(0.0) += 1.0;
-            }
-        }
-        for (id, degree) in degree_map {
-            self.strengths.insert(id, 1.0 / degree);
-        }
-    }
     pub fn new() -> Self {
         Self {
-            x_rest: 120.,
-            spring_constant: 1.,
-            strengths: HashMap::new(),
+            gap: 40.,
+            degrees: HashMap::new(),
         }
+    }
+
+    fn count_degrees(adjacency_list: &HashMap<Uuid, Vec<Uuid>>) -> HashMap<Uuid, usize> {
+        let mut degrees: HashMap<Uuid, usize> = HashMap::new();
+        for (source, targets) in adjacency_list {
+            *degrees.entry(*source).or_default() += targets.len();
+            for target in targets {
+                *degrees.entry(*target).or_default() += 1;
+            }
+        }
+        degrees
     }
 }
 
@@ -47,42 +49,44 @@ impl Default for LinkForce {
 }
 
 impl Force for LinkForce {
-    fn apply_force(&mut self, alpha: f32, nodes: &mut Graph) {
-        self.init_strengths(nodes);
-        for source in nodes.adjacency_list.keys() {
-            for target in nodes.adjacency_list.get(source).unwrap() {
-                let (source_node, target_node) = (
-                    nodes.nodes.get(source).unwrap(),
-                    nodes.nodes.get(target).unwrap(),
-                );
-                let x = target_node.position.x + target_node.velocity.x
-                    - source_node.position.x
-                    - source_node.velocity.x;
-                let y = target_node.position.y + target_node.velocity.y
-                    - source_node.position.y
-                    - source_node.velocity.y;
-                let l = (x * x + y * y).sqrt();
-                if l == 0.0 {
+    fn apply_force(&mut self, alpha: f32, graph: &mut Graph) {
+        let Graph {
+            nodes,
+            adjacency_list,
+        } = graph;
+        if self.degrees.is_empty() {
+            self.degrees = Self::count_degrees(adjacency_list);
+        }
+        for (source_id, targets) in adjacency_list.iter() {
+            for target_id in targets {
+                if source_id == target_id {
                     continue;
                 }
-                let unit_vector = Point { x, y } / l;
-                // Hooke's law - k (x - x_rest) u where u is the unit vector
-                let force_vector =
-                    unit_vector * (-(l - self.x_rest) * self.spring_constant * alpha);
-
-                // calculate bias
-                let strength_source = self.strengths.get(source).unwrap();
-                let strength_target = self.strengths.get(target).unwrap();
-                let bias = strength_source / (strength_source + strength_target);
-
-                // apply the force on target.
-                {
-                    let target = nodes.nodes.get_mut(target).unwrap();
-                    target.velocity += force_vector * bias;
+                let (Some(source), Some(target)) = (nodes.get(source_id), nodes.get(target_id))
+                else {
+                    continue;
+                };
+                let offset = target.position + target.velocity - source.position - source.velocity;
+                let length = (offset.x * offset.x + offset.y * offset.y).sqrt();
+                if length == 0.0 {
+                    continue;
                 }
-                {
-                    let source = nodes.nodes.get_mut(source).unwrap();
-                    source.velocity -= force_vector * (1.0 - bias);
+                let rest_length = source.radius + target.radius + self.gap;
+                let source_degree = self.degrees.get(source_id).copied().unwrap_or(1).max(1) as f32;
+                let target_degree = self.degrees.get(target_id).copied().unwrap_or(1).max(1) as f32;
+                // A node shared by many links gets a softer spring from each
+                // of them, so their pulls add up to one correction instead of
+                // overshooting.
+                let strength = 1.0 / source_degree.min(target_degree);
+                let correction = offset * ((length - rest_length) / length * alpha * strength);
+                // The end with fewer links moves more: a leaf moves to its
+                // hub rather than dragging the hub around.
+                let target_share = source_degree / (source_degree + target_degree);
+                if let Some(target) = nodes.get_mut(target_id) {
+                    target.velocity -= correction * target_share;
+                }
+                if let Some(source) = nodes.get_mut(source_id) {
+                    source.velocity += correction * (1.0 - target_share);
                 }
             }
         }
@@ -254,22 +258,36 @@ mod tests {
     use gpui::{Point, SharedString};
 
     use crate::{
-        fixtures::{construct_graph, fully_connected},
         forces::{CollideForce, Force, LinkForce, ManyBodyForce},
         simulation::{Graph, Node},
     };
 
     #[test]
-    fn test_node_strengths() {
-        let mut graph = construct_graph(4, fully_connected);
-        let mut force = LinkForce::default();
-        force.apply_force(1.0, &mut graph);
-        assert!(
-            force
-                .strengths
-                .values()
-                .all(|s| (*s - 1. / 3.).abs() < f32::EPSILON)
-        );
+    fn test_link_force_does_not_pull_a_hub_past_its_leaves() {
+        let hub_id = uuid::Uuid::new_v4();
+        let leaf_ids: Vec<uuid::Uuid> = (0..3).map(|_| uuid::Uuid::new_v4()).collect();
+        let node = |x: f32| Node {
+            position: Point { x, y: 0. },
+            velocity: Point::default(),
+            label: SharedString::default(),
+            radius: 5.0,
+        };
+        let mut nodes = HashMap::from([(hub_id, node(0.))]);
+        for leaf_id in &leaf_ids {
+            nodes.insert(*leaf_id, node(300.));
+        }
+        let mut graph = Graph {
+            adjacency_list: HashMap::from([(hub_id, leaf_ids.clone())]),
+            nodes,
+        };
+        let mut force = LinkForce::new();
+        force.gap = 0.0;
+        force.apply_force(1., &mut graph);
+        let stretch = 300. - 10.;
+        let hub_velocity = graph.nodes[&hub_id].velocity.x;
+        let leaf_velocity = -graph.nodes[&leaf_ids[0]].velocity.x;
+        assert!(hub_velocity < stretch, "hub velocity {hub_velocity}");
+        assert!(leaf_velocity > hub_velocity / 3.0);
     }
 
     #[test]
@@ -277,6 +295,7 @@ mod tests {
         let (source_id, source_node) = (uuid::Uuid::new_v4(), Point { x: 0., y: 0. });
         let (target_id, target_node) = (uuid::Uuid::new_v4(), Point { x: 200., y: 0. });
         let mut force = LinkForce::new();
+        force.gap = 110.;
         let adjacency_list =
             HashMap::from([(source_id, vec![target_id]), (target_id, vec![source_id])]);
         let nodes = HashMap::from([
@@ -303,13 +322,15 @@ mod tests {
             adjacency_list,
             nodes,
         };
-        // unit vector is (1, 0). Force is - k (x - xrest) * alpha * bias = 200 - 120 / 2 = 40
-        // bias is 1/2, each node has one neighbour.
+        // Both nodes have two links (one in each direction), so each link has
+        // strength 1/2 and its correction is split evenly. The first link
+        // closes (200 - 120) / 2 = 40, moving each node by 20. The second one
+        // sees the updated velocities, (160 - 120) / 2 = 20, moving each by 10.
         force.apply_force(1., &mut nodes);
         let source = nodes.nodes.get(&source_id).unwrap();
-        assert_eq!(source.velocity, Point { x: 40., y: 0. });
+        assert_eq!(source.velocity, Point { x: 30., y: 0. });
         let target = nodes.nodes.get(&target_id).unwrap();
-        assert_eq!(target.velocity, Point { x: -40., y: 0. });
+        assert_eq!(target.velocity, Point { x: -30., y: 0. });
     }
 
     #[test]
