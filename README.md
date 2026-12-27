@@ -1,5 +1,7 @@
 # gpui-d3-graph
 
+ <img width="909" height="790" alt="image" src="https://github.com/user-attachments/assets/08c2d670-d0a9-44e3-8147-e8371aaba252" />
+
 A force directed graph view for [gpui](https://www.gpui.rs/), modelled on [d3-force](https://github.com/d3/d3-force).
 
 You supply labelled items and the links between them. The crate sets the initial positions, runs the simulation, draws the graph and handles the camera.
