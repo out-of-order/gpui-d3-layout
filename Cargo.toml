@@ -3,6 +3,11 @@ name = "gpui-d3-graph"
 version = "0.6.0"
 edition = "2024"
 license = "MIT"
+description = "A force directed graph view for gpui, modelled on d3-force"
+readme = "README.md"
+keywords = ["gpui", "graph", "force-directed", "d3", "visualization"]
+categories = ["gui", "visualization"]
+exclude = [".github"]
 
 [dependencies]
 uuid = { version = "1", features = ["v4"] }
