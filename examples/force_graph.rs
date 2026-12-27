@@ -2,7 +2,7 @@ use gpui::{
     App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Render, SharedString,
     Styled, Window, WindowBounds, WindowOptions, div, px, rgb, size,
 };
-use oden_graph::{ForceGraph, GraphStyle, Labeled};
+use gpui_d3_graph::{ForceGraph, GraphStyle, Labeled};
 use uuid::Uuid;
 
 struct Topic(SharedString);
