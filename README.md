@@ -111,3 +111,7 @@ fn graph_with_forces(style: GraphStyle) -> ForceGraph {
 ```
 
 You can also implement the `forces::Force` trait. To run a layout without drawing it, use `simulation::Simulation` directly.
+
+## License
+
+[MIT](LICENSE)

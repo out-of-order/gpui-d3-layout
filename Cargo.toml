@@ -2,6 +2,7 @@
 name = "gpui-d3-graph"
 version = "0.6.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 uuid = { version = "1", features = ["v4"] }
