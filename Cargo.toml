@@ -7,7 +7,7 @@ description = "A force directed graph view for gpui, modelled on d3-force"
 readme = "README.md"
 keywords = ["gpui", "graph", "force-directed", "d3", "visualization"]
 categories = ["gui", "visualization"]
-exclude = [".github"]
+exclude = [".github", "scripts"]
 
 [dependencies]
 uuid = { version = "1", features = ["v4"] }
@@ -15,4 +15,4 @@ gpui = { package = "gpui-pre", version = "=0.3.9" }
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.9", features = ["font-kit", "runtime_shaders"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.9", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
